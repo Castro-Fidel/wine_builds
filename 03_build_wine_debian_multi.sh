@@ -4,6 +4,31 @@
 ## A script for Wine compilation.
 ########################################################################
 
+if [[ ${1:-} == steamrt ]]; then
+    set -e
+    proton_dir=${2:-}
+    build_name=${3:-}
+    arch=${4:-x86_64}
+    if [[ ! -x "$proton_dir/configure.sh" || ! $build_name =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ || ( $arch != x86_64 && $arch != arm64 ) ]]; then
+        echo 'Use: 03_build_wine_debian_multi.sh steamrt PROTON_DIR BUILD_NAME [x86_64|arm64]' >&2
+        exit 1
+    fi
+
+    cd "$proton_dir"
+    (cd wine && autoreconf -f)
+    mkdir -p build
+    cd build
+    options=(--build-name="$build_name" --container-engine=docker)
+    if [[ $arch == arm64 ]]; then
+        options+=(--target-arch=arm64)
+    fi
+    ../configure.sh "${options[@]}"
+    make -j"$(nproc)" redist
+    test -s "$build_name.tar.gz"
+    sha512sum --check "$build_name.sha512sum"
+    exit 0
+fi
+
 if [[ "$(id -u)" == "0" ]] ; then
     echo "Do not run the script from the superuser!"
     exit 1

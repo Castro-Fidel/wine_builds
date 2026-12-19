@@ -45,6 +45,51 @@ elif [[ $w_in_name == tkg-ntsync ]] ; then
     patch -Np1 < ../patches/001-wine-tkg-to-lg.patch || fatal
 
     popd || fatal
+elif [[ $w_in_name == steamrt ]] ; then
+    set -e
+    arch=${4:-x86_64}
+    if [[ ! $w_version =~ ^[0-9]+-[0-9]+$ || $w_out_name != /* || ( $arch != x86_64 && $arch != arm64 ) ]]; then
+        echo 'Use: 02_get_wine steamrt VERSION /absolute/path/to/proton [x86_64|arm64]' >&2
+        exit 1
+    fi
+
+    patch_version=$w_version
+    if [[ $arch == arm64 && ! -f "patches/proton-ge-to-lg-$patch_version.patch" ]]; then
+        patch_version=10-4
+    fi
+    if [[ ! -f "patches/proton-ge-to-lg-$patch_version.patch" ]]; then
+        echo "LG patch not found for GE-Proton$w_version" >&2
+        exit 1
+    fi
+
+    git clone --branch "GE-Proton$w_version" --recurse-submodules \
+        https://github.com/GloriousEggroll/proton-ge-custom.git "$w_out_name"
+    if [[ $arch == arm64 ]] && ! grep -Fq -- '--target-arch' "$w_out_name/configure.sh"; then
+        echo "GE-Proton$w_version does not expose an architecture selector." >&2
+        exit 1
+    fi
+    if [[ $patch_version != "$w_version" ]]; then
+        # Retrieve the Wine base blobs for the legacy LG patch's three-way apply.
+        git -C "$w_out_name/wine" fetch --no-tags origin 6a4d0d277ae0ae71fc4390bcf20dcb24f1b2d9bc
+    fi
+    if ! "$SCRIPTS_PATH/02_get_wine" ge-patch "$patch_version" "$w_out_name/wine"; then
+        echo "LG patch $patch_version requires a port to Wine in GE-Proton$w_version." >&2
+        exit 1
+    fi
+elif [[ $w_in_name == ge-patch ]] ; then
+    # CI already has a complete Proton checkout; keep Wine inside it.
+    if [[ ! $w_version =~ ^[0-9]+-[0-9]+$ || $w_out_name != /* || ! -d $w_out_name ]] ; then
+        echo "Use: 02_get_wine ge-patch VERSION /absolute/path/to/wine" >&2
+        exit 1
+    fi
+
+    lg_patch="$SCRIPTS_PATH/patches/proton-ge-to-lg-$w_version.patch"
+    if [[ ! -f $lg_patch ]] ; then
+        echo "LG patch not found: $lg_patch" >&2
+        exit 1
+    fi
+
+    git -C "$w_out_name" apply --3way "$lg_patch" || fatal
 elif [[ $w_in_name == ge ]] ; then
     if [[ ! -d "${SCRIPTS_PATH}/proton-ge" ]] ; then
         if [[ -z $w_version ]] ; then
