@@ -1,0 +1,143 @@
+name: Build Proton LG
+
+on:
+  workflow_dispatch:
+    inputs:
+      ge_version:
+        description: 'GE-Proton version for x86_64 (requires a matching LG patch)'
+        type: string
+        required: true
+        default: '10-4'
+      build_aarch64:
+        description: 'Also try the experimental aarch64 build'
+        type: boolean
+        default: false
+      ge_version_aarch64:
+        description: 'GE-Proton version for the experimental aarch64 build'
+        type: string
+        required: true
+        default: '11-19'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      GE_VERSION: ${{ inputs.ge_version }}
+    steps:
+      - name: Validate GE-Proton version
+        run: |
+          if [[ ! "$GE_VERSION" =~ ^[0-9]+-[0-9]+$ ]]; then
+            echo 'Expected a GE-Proton version such as 10-4.' >&2
+            exit 1
+          fi
+
+      - name: Free disk space
+        uses: endersonmenezes/free-disk-space@7901478139cff6e9d44df5972fd8ab8fcade4db1 # v3
+        with:
+          remove_android: true
+          remove_dotnet: true
+          remove_haskell: true
+          remove_tool_cache: true
+          remove_swap: true
+          remove_packages: >-
+            azure-cli google-cloud-cli microsoft-edge-stable google-chrome-stable
+            firefox postgresql* temurin-* *llvm* mysql* dotnet-sdk-*
+          remove_folders: >-
+            /usr/share/swift /usr/share/miniconda /usr/share/az*
+            /usr/local/lib/node_modules /usr/local/share/chromium
+            /usr/local/share/powershell /usr/local/julia /usr/local/aws-cli
+            /usr/local/aws-sam-cli /usr/share/gradle
+
+      - name: Check out LG build scripts
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          path: portproton
+
+      - name: Install SteamRT host dependencies
+        run: ./portproton/01_create_debian_multi steamrt
+
+      - name: Get GE-Proton sources and apply LG changes
+        run: ./portproton/02_get_wine steamrt "$GE_VERSION" "$PWD/proton"
+
+      - name: Build Proton LG in Steam Runtime SDK
+        run: ./portproton/03_build_wine_debian_multi.sh steamrt proton "GE-Proton$GE_VERSION"
+
+      - name: Package the locally built Proton for PortProton
+        working-directory: portproton
+        run: |
+          ./04_ge_to_lg.sh "$GE_VERSION" "../proton/build/GE-Proton$GE_VERSION.tar.gz"
+          shopt -s nullglob
+          dxvk=(dxvk-*.tar.xz)
+          vkd3d=(vkd3d-proton-*.tar.xz)
+          [[ ${#dxvk[@]} == 1 && ${#vkd3d[@]} == 1 ]]
+          test -s "PROTON_LG_$GE_VERSION.tar.xz"
+          test -s "${dxvk[0]}"
+          test -s "${vkd3d[0]}"
+
+      - name: Upload Proton LG
+        uses: actions/upload-artifact@v5
+        with:
+          name: PROTON_LG_${{ env.GE_VERSION }}-x86_64
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            portproton/PROTON_LG_${{ env.GE_VERSION }}.tar.xz
+            portproton/dxvk-*.tar.xz
+            portproton/vkd3d-proton-*.tar.xz
+
+  build_aarch64:
+    name: Build Proton LG (experimental aarch64)
+    if: ${{ inputs.build_aarch64 }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    env:
+      GE_VERSION: ${{ inputs.ge_version_aarch64 }}
+      BUILD_NAME: PROTON_LG_${{ inputs.ge_version_aarch64 }}-aarch64
+    steps:
+      - name: Validate GE-Proton version
+        run: |
+          if [[ ! "$GE_VERSION" =~ ^[0-9]+-[0-9]+$ ]]; then
+            echo 'Expected an ARM-capable GE-Proton version such as 11-19.' >&2
+            exit 1
+          fi
+
+      - name: Free disk space
+        uses: endersonmenezes/free-disk-space@7901478139cff6e9d44df5972fd8ab8fcade4db1 # v3
+        with:
+          remove_dotnet: true
+          remove_haskell: true
+          remove_tool_cache: true
+          remove_folders: >-
+            /usr/local/share/powershell /usr/local/lib/node_modules
+            /usr/share/az* /usr/local/aws-cli /opt/google-cloud-sdk
+
+      - name: Check out LG patches
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          path: portproton
+
+      - name: Install SteamRT host dependencies
+        run: ./portproton/01_create_debian_multi steamrt
+
+      - name: Get GE-Proton sources and apply LG changes
+        run: ./portproton/02_get_wine steamrt "$GE_VERSION" "$PWD/proton" arm64
+
+      - name: Build Proton LG in Steam Runtime 4 ARM64 SDK
+        run: ./portproton/03_build_wine_debian_multi.sh steamrt proton "$BUILD_NAME" arm64
+
+      # 04_ge_to_lg.sh only splits x86/x64 components; keep the ARM64 SteamRT package intact.
+      - name: Upload aarch64 Steam Runtime package
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ env.BUILD_NAME }}
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            proton/build/${{ env.BUILD_NAME }}.tar.gz
+            proton/build/${{ env.BUILD_NAME }}.sha512sum

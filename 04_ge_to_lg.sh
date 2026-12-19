@@ -14,27 +14,34 @@ if [[ "$vexit" == "1" ]] ; then
     exit 1
 fi
 
+if [[ $# -lt 1 || $# -gt 2 || ! "$1" =~ ^[0-9]+-[0-9]+$ ]] ; then
+    echo "Usage: $0 VERSION [LOCAL_PROTON_ARCHIVE]" >&2
+    exit 1
+fi
+
+GE_VERSION="$1"
+GE_DIR="GE-Proton$GE_VERSION"
+PROTON_LG="PROTON_LG_$GE_VERSION"
+archive=
+
+if [[ $# == 2 ]] ; then
+    archive="$(realpath -e -- "$2")" || exit 1
+    [[ -f "$archive" ]] || exit 1
+fi
+
 scriptdir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
-cd "$scriptdir"
+cd "$scriptdir" || exit 1
 
-if [[ ! -z "$1" ]]
-then GE_VERSION="$1"
-else echo "used: $0 version" && exit 1
-fi
-PROTON_LG=PROTON_LG_$GE_VERSION
-
-if wget https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton$GE_VERSION/GE-Proton$GE_VERSION.tar.gz
-then tar -xf GE-Proton$GE_VERSION.tar.gz
-else exit 1
+if [[ -z "$archive" ]] ; then
+    archive="$GE_DIR.tar.gz"
+    wget "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/$GE_DIR/$archive" || exit 1
 fi
 
-tar -xf GE-Proton$GE_VERSION.tar.gz
-
-mv GE-Proton$GE_VERSION/files $PROTON_LG/
-mv GE-Proton$GE_VERSION/PATENTS.AV1 $PROTON_LG/
-mv GE-Proton$GE_VERSION/LICENSE* $PROTON_LG/
-
-rm -r GE-Proton$GE_VERSION
+tar -xf "$archive" || exit 1
+mv "$GE_DIR/files" "$PROTON_LG/" || exit 1
+mv "$GE_DIR/PATENTS.AV1" "$PROTON_LG/" || exit 1
+mv "$GE_DIR"/LICENSE* "$PROTON_LG/" || exit 1
+rm -r "$GE_DIR"
 
 rm $PROTON_LG/share/libtashkeel_model.ort
 rm -r $PROTON_LG/share/{default_pfx,espeak-ng-data}

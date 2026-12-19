@@ -8,6 +8,20 @@
 ## About 5.5 GB of free space is required
 ## And additional 2.5 GB is required for Wine compilation
 
+# SteamRT supplies the build toolchain; only host tools are installed here.
+if [[ ${1:-} == steamrt ]]; then
+	set -e
+	command -v docker >/dev/null || { echo 'SteamRT requires Docker.' >&2; exit 1; }
+	docker info >/dev/null
+	apt=(apt-get)
+	if (( EUID != 0 )); then
+		apt=(sudo apt-get)
+	fi
+	"${apt[@]}" update
+	"${apt[@]}" install -y autoconf ccache fontforge-nox
+	exit 0
+fi
+
 if [ "$EUID" != 0 ]; then
 	echo "This script requires root rights!"
 	exit 1
