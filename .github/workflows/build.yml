@@ -1,0 +1,273 @@
+name: Build Wine
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "Источник: tkg (Wine TkG → WINE_LG) или ge (GE-Proton → PROTON_LG)"
+        required: true
+        default: tkg
+        type: choice
+        options:
+          - tkg
+          - ge
+      version:
+        description: "Версия GE-Proton для source=ge (например 10-4)"
+        required: false
+        default: "10-4"
+        type: string
+      upload_artifact:
+        description: "Загрузить собранный архив как artifact"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: build-wine-${{ github.ref }}-${{ inputs.source }}-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        uses: endersonmenezes/free-disk-space@v3
+        with:
+          remove_android: true
+          remove_dotnet: true
+          remove_haskell: true
+          remove_tool_cache: true
+          remove_swap: true
+          remove_packages: >-
+            azure-cli
+            google-cloud-cli
+            microsoft-edge-stable
+            google-chrome-stable
+            firefox
+            postgresql*
+            temurin-*
+            *llvm*
+            mysql*
+            dotnet-sdk-*
+          remove_packages_one_command: false
+          remove_folders: >-
+            /usr/share/swift
+            /usr/share/miniconda
+            /usr/share/az*
+            /usr/local/lib/node_modules
+            /usr/local/share/chromium
+            /usr/local/share/powershell
+            /usr/local/julia
+            /usr/local/aws-cli
+            /usr/local/aws-sam-cli
+            /usr/share/gradle
+          testing: false
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            wget tar xz-utils bc git autoconf make ccache \
+            python3 unzip rsync patch fontforge-nox
+          if [ "${{ inputs.source }}" = "tkg" ]; then
+            sudo apt-get install -y debootstrap perl bubblewrap
+          fi
+
+      - name: Validate inputs
+        env:
+          SOURCE: ${{ inputs.source }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$SOURCE" = "ge" ]; then
+            if [ -z "$VERSION" ]; then
+              echo "::error::Для source=ge нужно указать version"
+              exit 1
+            fi
+            if ! command -v docker >/dev/null 2>&1; then
+              echo "::error::Для сборки через Proton SDK нужен docker"
+              exit 1
+            fi
+            docker info >/dev/null
+          fi
+
+      - name: Find latest successful bootstraps run
+        if: inputs.source == 'tkg'
+        id: bootstrap-run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id="$(gh run list \
+            --repo "$GITHUB_REPOSITORY" \
+            --workflow bootstraps.yml \
+            --status success \
+            --limit 1 \
+            --json databaseId \
+            --jq '.[0].databaseId // empty')"
+          if [ -n "$run_id" ]; then
+            echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+            echo "Найден bootstraps artifact из run $run_id"
+          else
+            echo "Успешных запусков bootstraps.yml нет, chroot будет создан заново"
+          fi
+
+      - name: Download bootstraps artifact
+        if: inputs.source == 'tkg' && steps.bootstrap-run.outputs.run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: Bootstraps
+          path: ${{ runner.temp }}/bootstraps
+          run-id: ${{ steps.bootstrap-run.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Restore or create Debian bullseye chroot
+        if: inputs.source == 'tkg'
+        env:
+          CHROOT_MIRROR: http://deb.debian.org/debian
+        run: |
+          if [ -f "${RUNNER_TEMP}/bootstraps/bootstraps.tar.xz" ]; then
+            echo "Распаковываем готовый bootstraps artifact"
+            sudo tar -C /opt -xpf "${RUNNER_TEMP}/bootstraps/bootstraps.tar.xz"
+          else
+            echo "Готового bootstraps artifact нет — создаём chroot"
+            sudo -E ./01_create_debian_multi
+          fi
+          test -d /opt/chroots_bullseye/bullseye_x86_64_chroot
+
+      - name: Fetch Wine source and apply patches
+        env:
+          SOURCE: ${{ inputs.source }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$SOURCE" = "ge" ]; then
+            ./02_get_wine ge "$VERSION"
+          else
+            ./02_get_wine tkg current
+          fi
+
+      - name: Restore ccache
+        id: ccache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cache/ccache
+            ~/.ccache
+          key: ccache-${{ runner.os }}-${{ inputs.source }}-${{ inputs.source == 'ge' && inputs.version || 'latest' }}-${{ hashFiles('patches/**', 'wine-tkg/VERSION', 'proton-ge/VERSION', 'proton-ge/Makefile.in') }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ runner.os }}-${{ inputs.source }}-${{ inputs.source == 'ge' && inputs.version || 'latest' }}-${{ hashFiles('patches/**', 'wine-tkg/VERSION', 'proton-ge/VERSION', 'proton-ge/Makefile.in') }}-
+            ccache-${{ runner.os }}-${{ inputs.source }}-${{ inputs.source == 'ge' && inputs.version || 'latest' }}-
+            ccache-${{ runner.os }}-${{ inputs.source }}-
+
+      - name: Restore configure cache
+        if: inputs.source == 'tkg'
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/build32/config.cache
+            build/build64/config.cache
+          key: configure-${{ runner.os }}-${{ inputs.source }}-${{ inputs.source == 'ge' && inputs.version || 'latest' }}-${{ hashFiles('patches/**', 'wine-tkg/configure.ac', 'proton-ge/configure.ac') }}
+          restore-keys: |
+            configure-${{ runner.os }}-${{ inputs.source }}-${{ inputs.source == 'ge' && inputs.version || 'latest' }}-
+            configure-${{ runner.os }}-${{ inputs.source }}-
+
+      - name: Build Wine
+        id: build
+        env:
+          CCACHE_BASEDIR: ${{ github.workspace }}
+          CCACHE_COMPILERCHECK: content
+          CCACHE_COMPRESS: "true"
+          CCACHE_MAXSIZE: "5G"
+        run: |
+          set -Eeuo pipefail
+          if [ "${{ inputs.source }}" = "ge" ]; then
+            ./03_build_proton_sdk.sh
+          else
+            ./03_build_wine_debian_multi.sh
+          fi
+
+      - name: Save ccache
+        if: always() && !cancelled() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure')
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cache/ccache
+            ~/.ccache
+          key: ${{ steps.ccache-restore.outputs.cache-primary-key }}
+
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failure-logs-${{ inputs.source }}-${{ github.run_number }}
+          path: |
+            wine-tkg/prepare.log
+            proton-ge/prepare.log
+            build-proton/configure.log
+            build-proton/make.log
+            build/build32/config.log
+            build/build64/config.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Verify archive
+        run: |
+          set -Eeuo pipefail
+          if [ "${{ inputs.source }}" = "ge" ]; then
+            expected='PROTON_LG_*.tar.xz'
+          else
+            expected='WINE_LG_*.tar.xz'
+          fi
+          shopt -s nullglob
+          archives=( $expected )
+          if [ "${#archives[@]}" -ne 1 ]; then
+            echo "::error::Ожидался ровно один архив $expected, найдено: ${#archives[@]}"
+            ls -lh ./*.tar.xz || true
+            exit 1
+          fi
+          archive="${archives[0]}"
+          tar -tJf "$archive" > "$RUNNER_TEMP/archive-files.txt"
+          grep -q '/bin/wine$' "$RUNNER_TEMP/archive-files.txt"
+          grep -q '/bin/wineserver$' "$RUNNER_TEMP/archive-files.txt"
+          sha256sum -c "${archive}.sha256sum"
+
+      - name: Show build artifacts
+        run: |
+          ls -lh ./*.tar.xz ./*.sha256sum
+          cat ./*.tar.xz.sha256sum
+
+      - name: Publish summary
+        if: always()
+        run: |
+          if ls ./*.tar.xz.sha256sum >/dev/null 2>&1; then
+            {
+              echo "### Результат сборки"
+              echo ""
+              echo "Источник: \`${{ inputs.source }}\`"
+              if [ "${{ inputs.source }}" = "ge" ]; then
+                echo "Версия GE-Proton: \`${{ inputs.version }}\`"
+              fi
+              echo ""
+              echo '```'
+              cat ./*.tar.xz.sha256sum
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload artifact
+        if: ${{ inputs.upload_artifact }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: wine-${{ inputs.source }}-${{ inputs.source == 'ge' && inputs.version || 'latest' }}-${{ github.run_number }}
+          path: |
+            ./*.tar.xz
+            ./*.tar.xz.sha256sum
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

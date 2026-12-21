@@ -46,29 +46,50 @@ elif [[ $w_in_name == tkg-ntsync ]] ; then
 
     popd || fatal
 elif [[ $w_in_name == ge ]] ; then
-    if [[ ! -d "${SCRIPTS_PATH}/proton-ge" ]] ; then
-        if [[ -z $w_version ]] ; then
-            echo "Use: 02_get_wine ge VESRION (X-X)"
-            exit 0
-        fi
-        git clone --branch "GE-Proton$w_version" --recurse-submodules http://github.com/gloriouseggroll/proton-ge-custom || fatal
-        mv "${SCRIPTS_PATH}/proton-ge-custom/wine" "${SCRIPTS_PATH}/proton-ge" || fatal
-        pushd "${SCRIPTS_PATH}/proton-ge-custom" || fatal
-        git log -1 | grep GE-Proton | awk -F'GE-Proton' '{print $2}' | awk '{print $1}' > ${SCRIPTS_PATH}/proton-ge/GE_VER || fatal
-        popd || fatal
-        rm -fr "${SCRIPTS_PATH}/proton-ge-custom" || fatal
+    if [[ -z $w_version ]] ; then
+        echo "Use: 02_get_wine ge VESRION (X-X)"
+        exit 0
+    fi
+    if [[ ! $w_version =~ ^[0-9A-Za-z._-]+$ ]] ; then
+        echo "Invalid GE-Proton version: $w_version"
+        fatal
+    fi
 
-        cd "${SCRIPTS_PATH}/proton-ge" || fatal
-        rm -fr .git
-        git init
-        git add .
-        git commit -m "Commit before patches."
+    if [[ ! -d "${SCRIPTS_PATH}/proton-ge" ]] ; then
+        echo "Cloning full GE-Proton$w_version tree with submodules..."
+        git clone --branch "GE-Proton$w_version" --depth 1 \
+            --recurse-submodules --shallow-submodules \
+            https://github.com/GloriousEggroll/proton-ge-custom.git \
+            "${SCRIPTS_PATH}/proton-ge" || fatal
+
+        printf '%s\n' "$w_version" > "${SCRIPTS_PATH}/proton-ge/GE_VER" || fatal
+
+        # GE's protonprep reverts this Wine commit, which is not present in a
+        # depth-1 submodule clone. Fetch the commit and its parent explicitly.
+        git -C "${SCRIPTS_PATH}/proton-ge/wine" fetch --depth=2 origin \
+            e813ca5771658b00875924ab88d525322e50d39f || fatal
     fi
 
     cd "${SCRIPTS_PATH}/proton-ge" || fatal
 
-    echo -e "-----------------------------------------\nAdding De-steamify-proton-s-WINE_for_PortProton patches:\n"
-    patch -Np1 < ../patches/proton-ge-to-lg-10-4.patch
+    if [[ ! -f .lg_prepared ]] ; then
+        echo -e "-----------------------------------------\nApplying GE-Proton patches:\n"
+        LC_ALL=C bash patches/protonprep-valve-staging.sh > prepare.log 2>&1 || fatal
+        if grep -qE 'FAILED|can.t find file to patch|malformed patch' prepare.log ; then
+            grep -nE 'FAILED|can.t find file to patch|malformed patch' prepare.log || true
+            fatal
+        fi
+
+        lg_patch="../patches/proton-ge-to-lg-${w_version}.patch"
+        if [[ ! -f "$lg_patch" ]] ; then
+            lg_patch="../patches/proton-ge-to-lg-10-4.patch"
+        fi
+        echo -e "-----------------------------------------\nApplying De-steamify-proton-s-WINE_for_PortProton patch ($lg_patch):\n"
+        patch -Np1 -d wine < "$lg_patch" || fatal
+        touch .lg_prepared
+    else
+        echo "GE-Proton source is already prepared, skipping patches."
+    fi
 else
     echo "Use: 02_get_wine < tkg | tkg-ntsync | ge >"
     exit 0
