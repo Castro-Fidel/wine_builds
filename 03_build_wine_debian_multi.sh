@@ -41,12 +41,6 @@ elif [[ -d "$scriptdir"/wine-wh/ ]] ; then
 	if [[ -z "$WINE_FULL_NAME" ]] ; then
 		WINE_FULL_NAME="wine_wh_$(awk '{print $3}' "$CUSTOM_SRC_PATH/VERSION" | sed 's/\./-/')_wow64"
 	fi
-elif [[ -d "$scriptdir"/proton-ge/ ]] ; then
-	CUSTOM_SRC_PATH="$scriptdir"/proton-ge/
-	WINE_BUILD_OPTIONS+=" --with-gstreamer"
-	if [[ -z "$WINE_FULL_NAME" ]] ; then
-		WINE_FULL_NAME="PROTON_LG_$(head -n 1 "$CUSTOM_SRC_PATH/GE_VER" | sed 's/\./-/')"
-	fi
 else
 	echo "Source not found."
 	exit 1
@@ -136,15 +130,10 @@ else
 	autoreconf -vif
 fi
 
-if [[ "$WINE_FULL_NAME" =~ PROTON_LG_* ]] ; then
-	sed -i "s/\"wine-/\"$WINE_FULL_NAME wine-/g" configure
-	sed -i "s/\"wine-/\"$WINE_FULL_NAME wine-/g" configure.ac
-else
-	sed -i "s/TkG Staging NTsync/LG - TkG based/g" configure
-	sed -i "s/TkG Staging NTsync/LG - TkG based/g" configure.ac
-	sed -i "s/TkG Staging Esync Fsync/LG - TkG based/g" configure
-	sed -i "s/TkG Staging Esync Fsync/LG - TkG based/g" configure.ac
-fi
+sed -i "s/TkG Staging NTsync/LG - TkG based/g" configure
+sed -i "s/TkG Staging NTsync/LG - TkG based/g" configure.ac
+sed -i "s/TkG Staging Esync Fsync/LG - TkG based/g" configure
+sed -i "s/TkG Staging Esync Fsync/LG - TkG based/g" configure.ac
 
 export CROSSCC_X32="i686-w64-mingw32-gcc"
 export CROSSCXX_X32="i686-w64-mingw32-g++"
@@ -261,23 +250,6 @@ if [[ "$NO_EXTRA" != "1" ]] ; then
 	echo "Copying 32 bit runtime libraries to build"
 	# copy sdl2, faudio, vkd3d, and ffmpeg libraries
 	cp -R "${GSTR_RUNTIME_PATH}"/lib32/* "$RESULT_DIR"/lib/
-fi
-
-if [[ "$WINE_FULL_NAME" =~ PROTON_LG_* ]] ; then
-	echo "Copying media to build"
-	cp -R "${GSTR_RUNTIME_PATH}"/media "$RESULT_DIR"/share/
-
-	echo "Copying proton fonts to build"
-	cp -R ${GSTR_RUNTIME_PATH}/proton-fonts "$RESULT_DIR"/share/fonts
-
-	echo "Copying xalia to build"
-	cp -R "${GSTR_RUNTIME_PATH}"/xalia "$RESULT_DIR"/share/
-
-	echo "Copying 64 bit icu to build"
-	cp -R "${GSTR_RUNTIME_PATH}"/icu64 "$RESULT_DIR"/lib64/icu
-
-	echo "Copying 32 bit icu to build"
-	cp -R "${GSTR_RUNTIME_PATH}"/icu32 "$RESULT_DIR"/lib/icu
 fi
 
 echo "Cleaning include files from build"

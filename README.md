@@ -12,6 +12,14 @@ Build from sources:
 
 ```$ 03_build_wine_debian_multi.sh```
 
+For GE-Proton (`PROTON_LG`), build in the Proton SDK container instead of the Debian chroot (requires Docker):
+
+```$ ./02_get_wine ge 10-4```
+
+```$ ./03_build_proton_sdk.sh```
+
+`03_build_proton_sdk.sh` uses the full GE-Proton tree and its pinned SDK image via `configure.sh` / `make redist`, then repacks the result into `PROTON_LG_*.tar.xz` without using `extra/`.
+
 ### Links to the sources
 * https://github.com/Kron4ek/Wine-Builds
 * https://dl.winehq.org/wine/source

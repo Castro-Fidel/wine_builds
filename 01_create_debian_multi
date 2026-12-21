@@ -23,7 +23,7 @@ fi
 export CHROOT_DISTRO="bullseye"
 # export CHROOT_MIRROR="https://deb.debian.org/debian"
 # export CHROOT_MIRROR="http://debian.mirror.vu.lt/debian/"
-export CHROOT_MIRROR="http://mirror.yandex.ru/debian"
+export CHROOT_MIRROR="${CHROOT_MIRROR:-http://mirror.yandex.ru/debian}"
 
 # Set your preferred path for storing chroots
 # Also don't forget to change the path to the chroots in the build_wine.sh
